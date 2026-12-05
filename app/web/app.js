@@ -150,6 +150,7 @@ function channelCard(ch) {
 function renderOverview(o) {
   renderQuota(o.quota);
   channelsEl.innerHTML = o.channels.map(channelCard).join("");
+  if (o.load_drill) renderLoadDrill(o.load_drill);
   const health = $("#health-pill");
   health.className = "pill pill-ok";
   health.textContent = "● 服务正常 · 虚拟总线在线";
@@ -158,6 +159,95 @@ function renderOverview(o) {
   if (completed > lastCompletedCount) loadRecords(false);
   lastCompletedCount = completed;
 }
+
+/* ------------------------------------------------------------- load drill */
+const DRILL_STATUS_TEXT = {
+  queued: "待发",
+  on_time: "准时",
+  late: "迟发",
+  missed: "漏发",
+  withdrawn: "已撤回",
+};
+
+function renderLoadDrill(d) {
+  $("#drill-bus-time").value = d.frame_bus_time_ms;
+  $("#drill-period").value = d.period_ms;
+  $("#drill-policy").value = d.policy;
+  $("#drill-policy-note").textContent =
+    `当前策略：${d.policy_label}。状态帧 CAN ID ${d.can_id}，每帧占线 ${d.frame_bus_time_ms} ms，周期 ${d.period_ms} ms。` +
+    (d.frame_bus_time_ms === 0 ? " 占线为 0 时总线即时投递（原取档方式），不会产生积压。" : "");
+
+  const pill = $("#drill-pill");
+  if (d.running) {
+    pill.className = "pill pill-ok";
+    pill.textContent = "● 状态帧运行中";
+  } else {
+    pill.className = "pill pill-unknown";
+    pill.textContent = "状态帧停止";
+  }
+  $("#btn-drill-start").disabled = d.running;
+  $("#btn-drill-stop").disabled = !d.running;
+
+  const s = d.stats;
+  $("#drill-planned").textContent = s.planned;
+  $("#drill-sent").textContent = s.sent;
+  $("#drill-late").textContent = s.late;
+  $("#drill-missed").textContent = s.missed;
+  $("#drill-withdrawn").textContent = s.withdrawn;
+  $("#drill-bus-pending").textContent = d.bus_pending;
+
+  const rows = d.history.slice().reverse().map((h) => `
+    <tr class="drill-row drill-${h.status}">
+      <td>${h.cycle}</td>
+      <td>${fmtClock(h.planned_at)}</td>
+      <td>${fmtClock(h.started_at)}</td>
+      <td>${h.latency_ms == null ? "—" : h.latency_ms + " ms"}</td>
+      <td><b>${DRILL_STATUS_TEXT[h.status] || h.status}</b></td>
+      <td class="drill-note">${escapeHtml(h.note || "")}</td>
+    </tr>`).join("");
+  $("#drill-tbody").innerHTML = rows ||
+    '<tr><td colspan="6" class="muted">暂无周期记录（启动状态帧后显示最近 40 个周期）。</td></tr>';
+}
+
+async function drillApi(path, body) {
+  return api(path, { method: "POST", body: JSON.stringify(body || {}) });
+}
+
+$("#btn-drill-apply").addEventListener("click", async () => {
+  const payload = {
+    frame_bus_time_ms: Number($("#drill-bus-time").value),
+    period_ms: Number($("#drill-period").value),
+    policy: $("#drill-policy").value,
+  };
+  try {
+    const d = await drillApi("/api/load-drill/config", payload);
+    renderLoadDrill(d);
+    showToast(
+      `演练参数已应用：占线 ${d.frame_bus_time_ms} ms，周期 ${d.period_ms} ms，策略「${d.policy_label}」`,
+      true,
+    );
+  } catch (e) {
+    showToast("应用演练参数失败：" + e.message);
+  }
+});
+
+$("#btn-drill-start").addEventListener("click", async () => {
+  try {
+    renderLoadDrill(await drillApi("/api/load-drill/start"));
+    showToast("0x100 状态帧已启动", true);
+  } catch (e) {
+    showToast("启动状态帧失败：" + e.message);
+  }
+});
+
+$("#btn-drill-stop").addEventListener("click", async () => {
+  try {
+    renderLoadDrill(await drillApi("/api/load-drill/stop"));
+    showToast("状态帧已停止，尚未开传的待发帧已撤回", true);
+  } catch (e) {
+    showToast("停止状态帧失败：" + e.message);
+  }
+});
 
 async function refreshOverview() {
   try {
@@ -177,6 +267,13 @@ function pciCellClass(pci) {
   return "pci-cell";
 }
 
+function fmtClock(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString("zh-CN", { hour12: false }) +
+    "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+
 function appendBusFrames(frames) {
   if (!frames.length) return;
   const autoscroll = $("#bus-autoscroll").checked;
@@ -184,6 +281,9 @@ function appendBusFrames(frames) {
   for (const f of frames) {
     busSeq = Math.max(busSeq, f.seq);
     const tr = document.createElement("tr");
+    const lat = f.started_at && f.scheduled_at
+      ? `${Math.max(0, Math.round((f.started_at - f.scheduled_at) * 1000))} ms`
+      : "—";
     tr.innerHTML = `
       <td>${f.seq}</td>
       <td class="dir-${f.dir}">${f.dir}</td>
@@ -191,7 +291,8 @@ function appendBusFrames(frames) {
       <td>${f.dlc}</td>
       <td class="hex-cell">${escapeHtml(f.hex)}</td>
       <td class="${pciCellClass(f.pci)}">${escapeHtml(f.pci)}</td>
-      <td>${escapeHtml(f.sender)}</td>`;
+      <td>${escapeHtml(f.sender)}</td>
+      <td>${lat}</td>`;
     frag.appendChild(tr);
   }
   busTbody.appendChild(frag);

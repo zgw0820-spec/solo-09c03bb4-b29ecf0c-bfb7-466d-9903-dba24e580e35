@@ -48,6 +48,58 @@
       <div id="toast" class="toast" hidden></div>
     </section>
 
+    <section class="panel drill-panel" aria-label="负载演练：0x100 周期状态帧">
+      <div class="panel-head">
+        <h2>负载演练 · 独立模拟节点 0x100 周期状态帧</h2>
+        <span id="drill-pill" class="pill pill-unknown">状态帧停止</span>
+      </div>
+      <p class="quota-note">
+        在同一条虚拟 CAN 总线上挂一个只发不收的状态节点，按设定周期发 <b>0x100</b> 状态帧，
+        观察双路取档叠加占线负载后周期帧能否按期上总线。<b>默认占线 0&nbsp;ms、状态帧停止，
+        完全沿用原取档方式</b>。总线仲裁规则：<b>空闲时待发帧中 CAN ID 最小的先发，整帧发完才投递</b>；
+        0x100 低于取档 ID（0x7E0/0x7E1/0x7E8/0x7E9），总能赢得仲裁，积压只可能来自占线时长。
+        状态节点最多保留 <b>1 帧待发</b>，到点未开传即按所选策略处置。
+      </p>
+      <div class="drill-controls">
+        <label class="drill-field">每帧固定占线时长
+          <input type="number" id="drill-bus-time" min="0" max="10000" step="1" value="0" />
+          <span class="unit">ms</span>
+        </label>
+        <label class="drill-field">0x100 状态帧周期
+          <input type="number" id="drill-period" min="1" max="60000" step="1" value="100" />
+          <span class="unit">ms</span>
+        </label>
+        <label class="drill-field">积压处置策略（最多留 1 帧待发）
+          <select id="drill-policy">
+            <option value="drop_new" selected>舍新帧（丢弃新周期帧，旧待发帧保留）</option>
+            <option value="drop_old">舍旧帧（撤回旧待发帧，新周期帧入队）</option>
+          </select>
+        </label>
+        <div class="drill-btns">
+          <button id="btn-drill-apply" class="btn btn-warn">应用演练参数</button>
+          <button id="btn-drill-start" class="btn btn-ok">▶ 启动状态帧</button>
+          <button id="btn-drill-stop" class="btn btn-danger" disabled>■ 停止状态帧（撤回未开传帧）</button>
+        </div>
+      </div>
+      <p id="drill-policy-note" class="drill-policy-note"></p>
+      <div class="drill-metrics">
+        <div class="metric"><div class="label">计划周期</div><div class="value" id="drill-planned">0</div></div>
+        <div class="metric"><div class="label">实际开传</div><div class="value accent" id="drill-sent">0</div></div>
+        <div class="metric"><div class="label">迟发（开传已到下一周期）</div><div class="value warn" id="drill-late">0</div></div>
+        <div class="metric"><div class="label">漏发（积压被舍）</div><div class="value err" id="drill-missed">0</div></div>
+        <div class="metric"><div class="label">停止撤回未开传</div><div class="value" id="drill-withdrawn">0</div></div>
+        <div class="metric"><div class="label">总线待发帧</div><div class="value sky" id="drill-bus-pending">0</div></div>
+      </div>
+      <div class="bus-table-wrap drill-table-wrap">
+        <table class="bus-table">
+          <thead>
+            <tr><th>周期号</th><th>计划时刻</th><th>开传时刻</th><th>延迟</th><th>状态</th><th>说明</th></tr>
+          </thead>
+          <tbody id="drill-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="channels" id="channels" aria-label="取档通道"></section>
 
     <section class="panel bus-panel" aria-label="CAN 报文监视">
@@ -62,7 +114,7 @@
         <table class="bus-table">
           <thead>
             <tr>
-              <th>#</th><th>方向</th><th>CAN ID</th><th>DLC</th><th>数据 (HEX)</th><th>ISO-TP 解码</th><th>节点</th>
+              <th>#</th><th>方向</th><th>CAN ID</th><th>DLC</th><th>数据 (HEX)</th><th>ISO-TP 解码</th><th>节点</th><th>计划→开传延迟</th>
             </tr>
           </thead>
           <tbody id="bus-tbody"></tbody>

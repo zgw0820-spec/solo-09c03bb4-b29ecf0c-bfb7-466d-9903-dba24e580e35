@@ -205,6 +205,17 @@ class ChannelSession:
             ptype = isotp.pci_type(frame.data)
             if ptype == isotp.PCI_FF:
                 await self._handle_ff(frame)
+            elif self.total_len is None:
+                # 新一轮取档尚未收到本 run 的 FF：此帧只能是复位/重取时
+                # 已开传、复位后才投递到本节点的前轮残帧（总线全局 FIFO
+                # 保证新 SF/FF 之前所有在途旧帧都已落地）。重取不接收残帧，
+                # 直接丢弃并继续等本轮 FF。
+                self.add_event(
+                    "warn",
+                    f"丢弃本轮 FF 之前的前轮残帧（PCI=0x{ptype:X} "
+                    f"ID={spec.response_id_hex}），不参与重组",
+                )
+                continue
             elif ptype == isotp.PCI_CF:
                 await self._handle_cf(frame)
             elif ptype == isotp.PCI_SF:

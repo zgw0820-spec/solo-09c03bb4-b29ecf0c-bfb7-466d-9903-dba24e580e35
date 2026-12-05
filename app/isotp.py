@@ -119,6 +119,10 @@ def describe_pci(data: bytes) -> str:
     """供网页报文监视使用的人类可读 PCI 描述。"""
     if not data:
         return "空帧"
+    # 负载演练状态帧（0x100）：首字节 0x10 为状态帧标记，随后 4 字节周期号。
+    if data[0] == 0x10 and len(data) >= 6:
+        cycle = int.from_bytes(data[1:5], "big")
+        return f"STATUS 0x100 cycle={cycle} run={data[5]}"
     ptype = data[0] >> 4
     if ptype == PCI_SF:
         return f"SF len={data[0] & 0x0F}"

@@ -13,6 +13,12 @@ services:
       BENCH_FRAME_TIMEOUT: "${BENCH_FRAME_TIMEOUT:-4.0}"
       # FC 通告的 CF 帧间节奏（毫秒），调小则取档更快
       BENCH_STMIN_MS: "${BENCH_STMIN_MS:-15}"
+      # 每帧固定占线时长（毫秒）：0=即时投递（默认，原取档方式）；
+      # 负载演练时调大（如 80）以观察 0x100 周期状态帧的仲裁/迟发/漏发
+      BENCH_FRAME_BUS_TIME_MS: "${BENCH_FRAME_BUS_TIME_MS:-0}"
+      # 负载演练 0x100 状态帧周期（毫秒）与积压策略（drop_new / drop_old）
+      BENCH_STATUS_PERIOD_MS: "${BENCH_STATUS_PERIOD_MS:-100}"
+      BENCH_STATUS_BACKLOG_POLICY: "${BENCH_STATUS_BACKLOG_POLICY:-drop_new}"
       BENCH_DATA_DIR: "/app/data"
     volumes:
       # 取回的记录与元数据持久化到命名卷，容器重建后仍可在 /api/records 看到

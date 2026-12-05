@@ -74,6 +74,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "frame_timeout": settings.frame_timeout,
             "stmin_ms": settings.stmin_ms,
             "flush_threshold": settings.flush_threshold,
+            "frame_bus_time_ms": settings.frame_bus_time_ms,
+            "status_period_ms": settings.status_period_ms,
+            "status_backlog_policy": settings.status_backlog_policy,
             "record_targets": {"A": settings.record_target_a, "B": settings.record_target_b},
             "channels": [
                 {
@@ -138,6 +141,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------- load drill
+    @app.get("/api/load-drill")
+    async def load_drill() -> dict:
+        return manager().load_drill_snapshot()
+
+    @app.post("/api/load-drill/config")
+    async def configure_load_drill(payload: dict | None = None) -> dict:
+        payload = payload or {}
+        try:
+            return manager().configure_load_drill(
+                frame_bus_time_ms=payload.get("frame_bus_time_ms"),
+                period_ms=payload.get("period_ms"),
+                policy=payload.get("policy"),
+            )
+        except ConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/load-drill/start")
+    async def start_status_frames() -> dict:
+        return manager().start_status_node()
+
+    @app.post("/api/load-drill/stop")
+    async def stop_status_frames() -> dict:
+        return await manager().stop_status_node()
 
     # ------------------------------------------------------------- downloads
     @app.get("/api/channels/{cid}/download")

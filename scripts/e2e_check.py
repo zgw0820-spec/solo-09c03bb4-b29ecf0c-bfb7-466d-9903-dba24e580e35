@@ -57,8 +57,8 @@ class Client:
     def get(self, path: str):
         return self.request("GET", path)
 
-    def post(self, path: str):
-        return self.request("POST", path, {})
+    def post(self, path: str, body=None):
+        return self.request("POST", path, body if body is not None else {})
 
     def get_bytes(self, path: str):
         req = urllib.request.Request(self.base + path, method="GET")
@@ -201,6 +201,141 @@ def main() -> int:
     rx_ids = {f["id"] for f in frames if f.get("dir") == "RX"}
     check("TX 走请求/FC ID 0x7E0/0x7E1", {"0x7E0", "0x7E1"} <= tx_ids, str(sorted(tx_ids)))
     check("RX 走响应 ID 0x7E8/0x7E9", {"0x7E8", "0x7E9"} <= rx_ids, str(sorted(rx_ids)))
+
+    # ============================================================
+    # 负载演练：占线时长 + 0x100 周期状态帧（仲裁/积压/迟发漏发/复位）
+    # ============================================================
+    c.post("/api/reset-all")
+    status, d0 = c.get("/api/load-drill")
+    check(
+        "负载演练默认停止且占线 0ms（原取档方式）",
+        status == 200 and d0.get("running") is False and d0.get("frame_bus_time_ms") == 0,
+        str(d0),
+    )
+
+    # 先在不叠加取档流量时做“纯积压”演练：占线 30ms > 周期 20ms，必然积压
+    status, d = c.post("/api/load-drill/config", {
+        "frame_bus_time_ms": 30, "period_ms": 20, "policy": "drop_new",
+    })
+    check(
+        "配置负载参数 30ms/20ms/drop_new",
+        status == 200 and d["frame_bus_time_ms"] == 30 and d["policy"] == "drop_new",
+        f"status={status}",
+    )
+    status, d = c.post("/api/load-drill/start", {})
+    check("启动 0x100 状态帧", status == 200 and d["running"] is True, f"status={status}")
+    time.sleep(0.8)
+    status, d = c.get("/api/load-drill")
+    st = d["stats"]
+    check("纯积压下状态帧实际开传 > 0", st["sent"] > 0, str(st))
+    check("占线 > 周期下出现迟发或漏发", st["late"] > 0 or st["missed"] > 0, str(st))
+    status, d = c.post("/api/load-drill/stop", {})
+    check("纯积压演练停止且无待发残留",
+          status == 200 and d["running"] is False and d["pending"] == 0, str(d["stats"]))
+
+    # 再用温和负载（占线 12ms < 周期 40ms，状态帧不会饿死高 ID 取档帧）
+    # 叠加双路取档，验证 ISO-TP 超时按实际收发时刻起算仍可收齐
+    status, d = c.post("/api/load-drill/config", {
+        "frame_bus_time_ms": 12, "period_ms": 40, "policy": "drop_new",
+    })
+    check("切换温和负载 12ms/40ms", status == 200, f"status={status}")
+    c.post("/api/load-drill/start", {})
+    status, _ = c.post("/api/start-all")
+    check("负载下同时启动两路取档", status == 200)
+
+    def all_done():
+        st, o = c.get("/api/overview")
+        if st != 200:
+            return None
+        return o if all(ch["state"] in ("complete", "failed") for ch in o["channels"]) else None
+
+    ov = wait_for(all_done, 60, "负载下两路收齐")
+    for ch in ov["channels"]:
+        check(
+            f"通道 {ch['cid']} 占线负载下收齐（超时按实际收发时刻起算）",
+            ch["state"] == "complete", str(ch.get("error")),
+        )
+    check("负载下共享额度最终归零", ov["quota"]["used"] == 0, str(ov["quota"]))
+
+    # 再积累一点温和负载下的迟发/漏发样本
+    time.sleep(0.6)
+    status, d = c.get("/api/load-drill")
+    st = d["stats"]
+    check("温和负载下状态帧实际开传 > 0", st["sent"] > 0, str(st))
+    check("周期记录含计划/开传时刻与状态", len(d["history"]) > 0 and all(
+        "cycle" in h and "planned_at" in h and "status" in h for h in d["history"]
+    ), str(d["history"][:2]))
+
+    # 仲裁：流水里 0x100 是最小 CAN ID，且与取档帧共存
+    status, fr = c.get("/api/bus/frames?limit=500")
+    frames = fr.get("frames", [])
+    arb_ids = sorted({f["arbitration_id"] for f in frames})
+    check("0x100 与取档 ID 共存且为最小 CAN ID",
+          arb_ids and arb_ids[0] == 0x100 and {0x7E0, 0x7E1, 0x7E8, 0x7E9} <= set(arb_ids),
+          str([hex(x) for x in arb_ids]))
+    st_frames = [f for f in frames if f["arbitration_id"] == 0x100]
+    check("状态帧方向记为 ST 且 PCI 解码为 STATUS",
+          all(f["dir"] == "ST" and f["pci"].startswith("STATUS") for f in st_frames),
+          st_frames[0]["pci"] if st_frames else "none")
+    check("流水带计划/开传时刻与占线时长",
+          all(f["started_at"] and f["scheduled_at"] and "hold_ms" in f for f in st_frames),
+          str(st_frames[0]) if st_frames else "none")
+
+    # 停止状态帧：未开传帧撤回
+    status, d = c.post("/api/load-drill/stop", {})
+    check("停止状态帧且无待发残留",
+          status == 200 and d["running"] is False and d["pending"] == 0, str(d["stats"]))
+
+    # 切换 drop_old 策略后再验证计数口径（恢复占线 > 周期以制造积压）
+    status, d = c.post("/api/load-drill/config", {
+        "frame_bus_time_ms": 30, "period_ms": 20, "policy": "drop_old",
+    })
+    check("切换积压策略 drop_old 并恢复强负载",
+          status == 200 and d["policy"] == "drop_old", f"status={status}")
+    c.post("/api/load-drill/start", {})
+    time.sleep(0.5)
+    status, d = c.post("/api/load-drill/stop", {})
+    st = d["stats"]
+    check("drop_old 下漏发计数自洽（planned=sent+missed+pending+withdrawn）",
+          st["planned"] == st["sent"] + st["missed"] + d["pending"] + st["withdrawn"], str(st))
+
+    # 复位一路：本路未开传帧撤回、另一路重取不受影响（温和负载下进行）
+    c.post("/api/load-drill/config", {"frame_bus_time_ms": 12, "period_ms": 40, "policy": "drop_new"})
+    c.post("/api/load-drill/start", {})
+    c.post("/api/channels/B/start")
+
+    def b_receiving():
+        st, o = c.get("/api/overview")
+        if st != 200:
+            return None
+        bch = next(x for x in o["channels"] if x["cid"] == "B")
+        return o if bch["received"] >= 20 else None
+
+    wait_for(b_receiving, 20, "B 重取开始接收")
+    status, snap = c.post("/api/channels/B/reset")
+    check("复位 B 返回 idle 并撤回本路待发帧", status == 200 and snap["state"] == "idle", f"status={status}")
+    # 重取不接收前轮残帧：重新启动后能完整收齐并下载（CRC 在服务端校验）
+    c.post("/api/channels/B/start")
+
+    def b_settled():
+        st, o = c.get("/api/overview")
+        if st != 200:
+            return None
+        bch = next(x for x in o["channels"] if x["cid"] == "B")
+        return o if bch["state"] in ("complete", "failed") else None
+
+    ov = wait_for(b_settled, 40, "B 重取收齐")
+    b = next(x for x in ov["channels"] if x["cid"] == "B")
+    check("B 重取完整收齐（未拼入前轮残帧）", b["state"] == "complete", str(b.get("error")))
+    status, blob, _hdr = c.get_bytes("/api/channels/B/download")
+    check("B 重取记录可下载", status == 200 and len(blob) > 256, f"status={status} bytes={len(blob)}")
+    c.post("/api/load-drill/stop", {})
+
+    # 运行中修改占线时长应被 409 拒绝
+    c.post("/api/channels/A/start")
+    status, _ = c.post("/api/load-drill/config", {"frame_bus_time_ms": 5})
+    check("取档运行中修改占线时长被拒 (409)", status == 409, f"status={status}")
+    c.post("/api/channels/A/reset")
 
     print(f"\n合计 {CHECKS} 项检查，失败 {len(FAILURES)} 项")
     if FAILURES:
