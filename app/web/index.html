@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台架诊断盒 · CAN 取档台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">CAN</div>
+      <div>
+        <h1>台架诊断盒 · CAN 取档台</h1>
+        <p class="subtitle">同一条虚拟经典 CAN 总线 · 两台模拟控制器 · ISO-TP 多帧 / 流控 · 256&nbsp;B 双路共享额度</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="health-pill" class="pill pill-unknown">服务检测中…</span>
+      <span id="clock" class="clock">--:--:--</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel quota-panel" aria-label="共享接收额度">
+      <div class="panel-head">
+        <h2>共享接收额度</h2>
+        <span class="quota-total"><b id="quota-used">0</b> / <span id="quota-total">256</span> B</span>
+      </div>
+      <div class="meter" id="quota-meter" role="progressbar" aria-valuemin="0" aria-valuemax="256" aria-valuenow="0">
+        <div class="meter-seg seg-pending" id="seg-pending" style="width:0%"></div>
+        <div class="meter-seg seg-granted" id="seg-granted" style="width:0%"></div>
+      </div>
+      <div class="quota-legend">
+        <span class="legend-item"><i class="dot dot-pending"></i>已收到但未落盘 <b id="q-pending">0</b> B</span>
+        <span class="legend-item"><i class="dot dot-granted"></i>已准许发送但尚未收到 <b id="q-granted">0</b> B</span>
+        <span class="legend-item legend-free">剩余 <b id="q-free">256</b> B</span>
+      </div>
+      <p class="quota-note">
+        记账规则：两路占用之和不得超过 256&nbsp;B；单份记录可超过限额，靠多轮 FC 窗口滑动接收。
+        单路额度上限按 128&nbsp;B 公平切片，因此一路等帧/断流时另一路仍可继续。
+        超时或帧序号不符只终止本路、归还额度，残件不提供下载。
+      </p>
+      <div class="actions">
+        <button id="btn-start-all" class="btn btn-primary">▶ 同时启动两路取档</button>
+        <button id="btn-reset-all" class="btn btn-ghost">↺ 全部复位</button>
+      </div>
+      <div id="toast" class="toast" hidden></div>
+    </section>
+
+    <section class="channels" id="channels" aria-label="取档通道"></section>
+
+    <section class="panel bus-panel" aria-label="CAN 报文监视">
+      <div class="panel-head">
+        <h2>CAN 报文监视（虚拟总线实时流水）</h2>
+        <div class="bus-tools">
+          <label class="switch-label"><input type="checkbox" id="bus-autoscroll" checked /> 自动滚动</label>
+          <button id="btn-bus-clear" class="btn btn-mini">清空视图</button>
+        </div>
+      </div>
+      <div class="bus-table-wrap">
+        <table class="bus-table">
+          <thead>
+            <tr>
+              <th>#</th><th>方向</th><th>CAN ID</th><th>DLC</th><th>数据 (HEX)</th><th>ISO-TP 解码</th><th>节点</th>
+            </tr>
+          </thead>
+          <tbody id="bus-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel records-panel" aria-label="已取回记录">
+      <div class="panel-head">
+        <h2>已收齐并校验通过的记录</h2>
+        <button id="btn-refresh-records" class="btn btn-mini">刷新</button>
+      </div>
+      <div id="records-list" class="records-list"><p class="muted">暂无完成记录。</p></div>
+    </section>
+
+    <footer class="footer">
+      <span>FastAPI + 进程内虚拟 CAN 总线 + 自实现 ISO 15765-2 编解码</span>
+      <span>API：<code>/api/overview</code> · <code>/api/start-all</code> · <code>/api/channels/A/fault/stall</code> · <code>/api/channels/{cid}/download</code></span>
+    </footer>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+services:
+  bench-can:
+    build: .
+    image: can-bench-diagnostic:latest
+    container_name: can-bench-diagnostic
+    ports:
+      # 宿主机端口可用 BENCH_WEB_PORT 覆盖，默认 8000
+      - "${BENCH_WEB_PORT:-8000}:8000"
+    environment:
+      # 两路共享接收额度（字节，任务要求固定 256）
+      BENCH_QUOTA_TOTAL: "256"
+      # 等待下一 CAN 帧的超时（秒）：断流注入后约在此时间判定本路失败
+      BENCH_FRAME_TIMEOUT: "${BENCH_FRAME_TIMEOUT:-4.0}"
+      # FC 通告的 CF 帧间节奏（毫秒），调小则取档更快
+      BENCH_STMIN_MS: "${BENCH_STMIN_MS:-15}"
+      BENCH_DATA_DIR: "/app/data"
+    volumes:
+      # 取回的记录与元数据持久化到命名卷，容器重建后仍可在 /api/records 看到
+      - bench-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  bench-data:
